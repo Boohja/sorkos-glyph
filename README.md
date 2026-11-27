@@ -27,6 +27,14 @@ For an existing Glyph database, apply the icon-font migration:
 mysql -u glyph -p glyph < database/migrations/20260715_icon_fonts.sql
 ```
 
+Apply the session migration before starting this version, including on a fresh database:
+
+```bash
+mysql -u glyph -p glyph < database/migrations/20261127_glyph_sessions.sql
+```
+
+Glyph stores sessions in `glyph_sessions` and renews their database expiry and cookie on session activity. Both expire after seven days of inactivity. Keep PHP `session.auto_start` disabled so Glyph can register its database handler. Existing PHP file sessions require a fresh Glyph sign-in. Glyph logout and session expiry leave the Sorkos Auth session intact.
+
 Install the small server-side font builder:
 
 ```bash

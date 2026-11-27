@@ -56,18 +56,50 @@ $isPublicFontRequest = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET'
     && preg_match('#^/cdn/fonts/[A-Za-z0-9]{32,128}(?:\.css|/[a-f0-9]{64}\.(?:woff2?|woff))$#', $requestPath) === 1;
 
 $security = $appConfig['security'] ?? [];
-session_name((string)($security['session_name'] ?? 'glyph_session'));
-session_set_cookie_params([
-    'lifetime' => 0,
+if (session_status() === PHP_SESSION_ACTIVE) {
+    throw new RuntimeException('Glyph sessions must be started by Glyph. Disable PHP session.auto_start.');
+}
+
+$sessionName = (string)($security['session_name'] ?? 'glyph_session');
+$cookieOptions = [
     'path' => '/',
     'domain' => '',
     'secure' => (bool)($security['session_secure'] ?? true),
     'httponly' => (bool)($security['session_httponly'] ?? true),
     'samesite' => (string)($security['session_samesite'] ?? 'Lax'),
-]);
+];
+$sessionLifetime = App\Services\DatabaseSessionHandler::LIFETIME;
+session_name($sessionName);
+session_set_cookie_params(['lifetime' => $sessionLifetime] + $cookieOptions);
 
-if (!$isPublicFontRequest && session_status() !== PHP_SESSION_ACTIVE) {
-    session_start();
+$sessionHandler = new App\Services\DatabaseSessionHandler($dbConfig);
+if (!session_set_save_handler($sessionHandler, true)) {
+    throw new RuntimeException('Could not register the Glyph database session handler.');
+}
+
+$sessionCookie = $_COOKIE[$sessionName] ?? null;
+$isAnonymousHealthCheck = $requestPath === '/health' && $sessionCookie === null;
+if (!$isPublicFontRequest && !$isAnonymousHealthCheck) {
+    if (!session_start([
+        'use_cookies' => 1,
+        'use_only_cookies' => 1,
+        'use_strict_mode' => 1,
+        'gc_maxlifetime' => $sessionLifetime,
+        'gc_probability' => 1,
+        'gc_divisor' => 100,
+    ])) {
+        throw new RuntimeException('Could not start the Glyph session.');
+    }
+
+    if ($sessionCookie === session_id()) {
+        // PHP sets its own cookie for new or regenerated IDs. A logout clears the ID.
+        $cookieOptions['expires'] = $sessionHandler->expiresAt();
+        header_register_callback(static function () use ($sessionName, $sessionCookie, $cookieOptions): void {
+            if (session_id() === $sessionCookie) {
+                setcookie($sessionName, $sessionCookie, $cookieOptions);
+            }
+        });
+    }
 }
 
 $f3->route('GET /', 'App\Controllers\HomeController->index');

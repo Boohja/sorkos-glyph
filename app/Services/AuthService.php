@@ -67,7 +67,9 @@ final class AuthService
         }
 
         $user = $this->users->upsertFromSorkosProfile($profile);
-        session_regenerate_id(true);
+        if (!session_regenerate_id(true)) {
+            throw new \RuntimeException('Could not rotate the Glyph session ID.');
+        }
         $_SESSION['glyph_user_id'] = (int)$user['id'];
 
         return $user;
@@ -89,10 +91,14 @@ final class AuthService
 
     public function logoutLocal(): void
     {
+        if (!session_destroy()) {
+            throw new \RuntimeException('Could not end the Glyph session.');
+        }
         $_SESSION = [];
 
         if (ini_get('session.use_cookies')) {
             $params = session_get_cookie_params();
+            unset($_COOKIE[session_name()]);
             setcookie(session_name(), '', [
                 'expires' => time() - 42000,
                 'path' => $params['path'],
@@ -102,8 +108,6 @@ final class AuthService
                 'samesite' => $params['samesite'] ?? 'Lax',
             ]);
         }
-
-        session_destroy();
     }
 
     /**
